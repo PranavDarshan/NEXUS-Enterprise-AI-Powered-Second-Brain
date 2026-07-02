@@ -1,0 +1,537 @@
+// NEXUS - AI-Powered Second Brain
+// Prisma Schema - SQLite (Development / Zero-Setup)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+
+// ============================================
+// AUTHENTICATION & USERS
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  passwordHash  String?
+  avatarUrl     String?
+  bio           String?
+  role          String    @default("USER")
+  emailVerified DateTime?
+  lastLoginAt   DateTime?
+  onboardedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  sessions        Session[]
+  projects        Project[]
+  notes           Note[]
+  documents       Document[]
+  uploads         Upload[]
+  tags            Tag[]
+  aiConversations AiConversation[]
+  activityLogs    ActivityLog[]
+  notifications   Notification[]
+  analytics       UserAnalytics?
+  bookmarks       Bookmark[]
+  dailyBriefings  DailyBriefing[]
+
+  @@index([email])
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ============================================
+// PROJECTS & WORKSPACES
+// ============================================
+
+model Project {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String
+  description String?
+  icon        String?
+  color       String?
+  type        String    @default("GENERAL")
+  visibility  String    @default("PRIVATE")
+  userId      String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes           Note[]
+  documents       Document[]
+  tasks           Task[]
+  aiConversations AiConversation[]
+
+  @@unique([userId, slug])
+  @@index([userId])
+  @@map("projects")
+}
+
+// ============================================
+// NOTES
+// ============================================
+
+model Note {
+  id          String    @id @default(cuid())
+  title       String
+  content     String    @default("")
+  contentHtml String?
+  summary     String?
+  type        String    @default("NOTE")
+  isPinned    Boolean   @default(false)
+  isFavorite  Boolean   @default(false)
+  wordCount   Int       @default(0)
+  readingTime Int       @default(0)
+  userId      String
+  projectId   String?
+  parentId    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  publishedAt DateTime?
+  archivedAt  DateTime?
+  trashedAt   DateTime?
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project  Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  parent   Note?     @relation("NoteHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Note[]    @relation("NoteHierarchy")
+
+  tags          NoteTag[]
+  versions      NoteVersion[]
+  backlinksFrom NoteLink[]    @relation("BacklinkFrom")
+  backlinksTo   NoteLink[]    @relation("BacklinkTo")
+  chunks        ContentChunk[]
+  bookmarks     Bookmark[]
+  graphNodes    KnowledgeGraphNode[]
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([createdAt])
+  @@index([type])
+  @@map("notes")
+}
+
+model NoteVersion {
+  id        String   @id @default(cuid())
+  noteId    String
+  title     String
+  content   String
+  version   Int
+  createdAt DateTime @default(now())
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, version])
+  @@map("note_versions")
+}
+
+model NoteLink {
+  id         String   @id @default(cuid())
+  fromNoteId String
+  toNoteId   String
+  context    String?
+  createdAt  DateTime @default(now())
+
+  fromNote Note @relation("BacklinkFrom", fields: [fromNoteId], references: [id], onDelete: Cascade)
+  toNote   Note @relation("BacklinkTo", fields: [toNoteId], references: [id], onDelete: Cascade)
+
+  @@unique([fromNoteId, toNoteId])
+  @@map("note_links")
+}
+
+// ============================================
+// DOCUMENTS & UPLOADS
+// ============================================
+
+model Document {
+  id            String    @id @default(cuid())
+  title         String
+  originalName  String
+  mimeType      String
+  size          Int
+  status        String    @default("PENDING")
+  extractedText String?
+  summary       String?
+  metadata      String?   // JSON stored as string in SQLite
+  pageCount     Int?
+  userId        String
+  projectId     String?
+  uploadId      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  processedAt   DateTime?
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  upload  Upload?  @relation(fields: [uploadId], references: [id], onDelete: SetNull)
+
+  tags       DocumentTag[]
+  chunks     ContentChunk[]
+  graphNodes KnowledgeGraphNode[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("documents")
+}
+
+model Upload {
+  id        String   @id @default(cuid())
+  fileName  String
+  filePath  String
+  mimeType  String
+  size      Int
+  checksum  String?
+  userId    String
+  createdAt DateTime @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents Document[]
+
+  @@index([userId])
+  @@map("uploads")
+}
+
+// ============================================
+// CONTENT CHUNKS (for RAG - without vectors)
+// ============================================
+
+model ContentChunk {
+  id         String  @id @default(cuid())
+  content    String
+  chunkIndex Int
+  metadata   String? // JSON as string
+  tokenCount Int?
+  noteId     String?
+  documentId String?
+
+  note     Note?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+  @@index([documentId])
+  @@map("content_chunks")
+}
+
+// ============================================
+// TAGS & TOPICS
+// ============================================
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String
+  color     String?
+  userId    String
+  createdAt DateTime @default(now())
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes     NoteTag[]
+  documents DocumentTag[]
+
+  @@unique([userId, name])
+  @@map("tags")
+}
+
+model NoteTag {
+  noteId String
+  tagId  String
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, tagId])
+  @@map("note_tags")
+}
+
+model DocumentTag {
+  documentId String
+  tagId      String
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, tagId])
+  @@map("document_tags")
+}
+
+// ============================================
+// KNOWLEDGE GRAPH
+// ============================================
+
+model KnowledgeGraphNode {
+  id         String   @id @default(cuid())
+  label      String
+  type       String
+  metadata   String?  // JSON as string
+  noteId     String?
+  documentId String?
+  topicId    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  note     Note?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  topic    Topic?    @relation(fields: [topicId], references: [id], onDelete: SetNull)
+
+  edgesFrom KnowledgeGraphEdge[] @relation("EdgeFrom")
+  edgesTo   KnowledgeGraphEdge[] @relation("EdgeTo")
+
+  @@index([type])
+  @@index([noteId])
+  @@index([documentId])
+  @@map("knowledge_graph_nodes")
+}
+
+model Topic {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  parentId    String?
+  createdAt   DateTime @default(now())
+
+  parent   Topic?  @relation("TopicHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Topic[] @relation("TopicHierarchy")
+  graphNodes KnowledgeGraphNode[]
+
+  @@map("topics")
+}
+
+
+model KnowledgeGraphEdge {
+  id           String   @id @default(cuid())
+  fromNodeId   String
+  toNodeId     String
+  relationship String
+  weight       Float    @default(1.0)
+  metadata     String?  // JSON as string
+  createdAt    DateTime @default(now())
+
+  fromNode KnowledgeGraphNode @relation("EdgeFrom", fields: [fromNodeId], references: [id], onDelete: Cascade)
+  toNode   KnowledgeGraphNode @relation("EdgeTo", fields: [toNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([fromNodeId, toNodeId, relationship])
+  @@index([fromNodeId])
+  @@index([toNodeId])
+  @@map("knowledge_graph_edges")
+}
+
+// ============================================
+// AI CONVERSATIONS
+// ============================================
+
+model AiConversation {
+  id        String   @id @default(cuid())
+  title     String?
+  type      String   @default("CHAT")
+  userId    String
+  projectId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project  Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  messages AiMessage[]
+
+  @@index([userId])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String   @id @default(cuid())
+  conversationId String
+  role           String
+  content        String
+  metadata       String?  // JSON as string
+  tokenCount     Int?
+  model          String?
+  latencyMs      Int?
+  createdAt      DateTime @default(now())
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("ai_messages")
+}
+
+// ============================================
+// TASKS
+// ============================================
+
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  status      String    @default("TODO")
+  priority    String    @default("MEDIUM")
+  dueDate     DateTime?
+  projectId   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([status])
+  @@map("tasks")
+}
+
+// ============================================
+// BOOKMARKS
+// ============================================
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  url       String?
+  title     String?
+  excerpt   String?
+  userId    String
+  noteId    String?
+  createdAt DateTime @default(now())
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note Note? @relation(fields: [noteId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@map("bookmarks")
+}
+
+// ============================================
+// ACTIVITY & ANALYTICS
+// ============================================
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  entityId  String
+  metadata  String?  // JSON as string
+  userId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([entity, entityId])
+  @@map("activity_logs")
+}
+
+model UserAnalytics {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  totalNotes       Int      @default(0)
+  totalDocuments   Int      @default(0)
+  totalSearches    Int      @default(0)
+  totalAiQueries   Int      @default(0)
+  totalTags        Int      @default(0)
+  topTopics        String?  // JSON as string
+  weeklyActivity   String?  // JSON as string
+  knowledgeScore   Float    @default(0)
+  lastCalculatedAt DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_analytics")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id        String   @id @default(cuid())
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  metadata  String?  // JSON as string
+  userId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ============================================
+// DAILY BRIEFINGS
+// ============================================
+
+model DailyBriefing {
+  id             String   @id @default(cuid())
+  userId         String
+  date           DateTime
+  content        String   // JSON as string
+  discoveries    String?  // JSON as string
+  suggestions    String?  // JSON as string
+  forgottenNotes String?  // JSON as string
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("daily_briefings")
+}
+
+// ============================================
+// AI CACHE
+// ============================================
+
+model AiCache {
+  id          String   @id @default(cuid())
+  promptHash  String   @unique
+  response    String
+  model       String
+  tokenCount  Int?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([promptHash])
+  @@index([expiresAt])
+  @@map("ai_cache")
+}
+
+// ============================================
+// SEARCH INDEX
+// ============================================
+
+model SearchIndex {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  title      String
+  content    String
+  metadata   String?  // JSON as string
+  updatedAt  DateTime @updatedAt
+
+  @@unique([entityType, entityId])
+  @@index([entityType])
+  @@map("search_index")
+}
